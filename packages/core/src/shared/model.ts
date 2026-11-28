@@ -333,7 +333,7 @@ export interface RunResult {
     binary: boolean;
     /**
      * True when `text` holds only the first LARGE_BODY_CHARS characters of the body. The host keeps the whole body and
-     * can open it elsewhere (the VS Code extension opens it in an editor). Never set on the desktop.
+     * hands it over when asked: the desktop app loads it into the page, the VS Code extension opens it in an editor.
      */
     preview?: boolean;
   };

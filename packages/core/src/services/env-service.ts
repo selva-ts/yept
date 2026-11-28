@@ -39,8 +39,9 @@ export class EnvService {
     return this.store;
   }
 
+  // Windows paths compare case-insensitively, as in the local store, the cookie jars and the token cache.
   private key(dir: string, env: string): string {
-    return `${dir.toLowerCase()}::${env}`;
+    return `${process.platform === 'win32' ? dir.toLowerCase() : dir}::${env}`;
   }
 
   active(collectionId: string): string | null {
@@ -210,11 +211,21 @@ export class EnvService {
     };
   }
 
-  /** Stores what a run produced: runtime map replaced, session merged, secrets written encrypted. */
-  apply(collectionDir: string, environment: string, updates: VariableUpdates): void {
+  /**
+   * Stores what a run produced: runtime and session changes merged, secrets written encrypted. `startedWith` is the
+   * runtime map the run began with: only what the run set, changed or removed is applied, so a run that finishes later
+   * doesn't undo what another run (or "Set as variable") stored meanwhile. Without it the runtime map is replaced.
+   */
+  apply(collectionDir: string, environment: string, updates: VariableUpdates, startedWith?: Record<string, string>): void {
     if (!environment) return; // without an environment, nothing is kept between runs
     const k = this.key(collectionDir, environment);
-    this.runtime.set(k, updates.runtime);
+    let runtime = updates.runtime;
+    if (startedWith) {
+      runtime = { ...(this.runtime.get(k) ?? {}) };
+      for (const [name, v] of Object.entries(updates.runtime)) if (startedWith[name] !== v) runtime[name] = v;
+      for (const name of Object.keys(startedWith)) if (!(name in updates.runtime)) delete runtime[name];
+    }
+    this.runtime.set(k, runtime);
     const session = { ...(this.session.get(k) ?? {}) };
     for (const [name, v] of Object.entries(updates.session)) {
       if (v === undefined) delete session[name];

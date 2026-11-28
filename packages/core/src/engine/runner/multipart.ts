@@ -64,7 +64,9 @@ export function encodeMultipart(parts: MultipartPart[], boundary = `----YeptForm
   for (const p of parts) {
     let head = `--${boundary}\r\nContent-Disposition: form-data; name=${quoted(p.name)}`;
     if (p.type === 'file') head += `; filename=${quoted(p.fileName ?? '')}`;
-    if (p.contentType) head += `\r\nContent-Type: ${p.contentType}`;
+    // One line only: a line break in the content type would start another header inside the part.
+    const contentType = (p.contentType ?? '').replace(/[\r\n]+/g, ' ').trim();
+    if (contentType) head += `\r\nContent-Type: ${contentType}`;
     segments.push(Buffer.from(`${head}\r\n\r\n`, 'utf8'));
     segments.push(p.type === 'file' ? { path: p.path!, size: p.size! } : Buffer.from(p.value ?? '', 'utf8'));
     segments.push(Buffer.from('\r\n'));

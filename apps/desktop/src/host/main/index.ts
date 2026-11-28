@@ -53,6 +53,20 @@ if (headlessSelfTest) {
 let mainWindow: BrowserWindow | null = null;
 const isMac = process.platform === 'darwin';
 
+// One copy of the app per profile: two would each keep the local secrets, cookies and settings in memory and save
+// over the other's changes. Starting Yept again shows the window that is already open. The headless self-test never
+// writes those files and must run while the app is open, so it doesn't take part.
+const alreadyRunning = !headlessSelfTest && !app.requestSingleInstanceLock();
+if (alreadyRunning) app.quit();
+else if (!headlessSelfTest) {
+  app.on('second-instance', () => {
+    if (!mainWindow) return;
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  });
+}
+
 // The window draws its own themed title bar (renderer `.titlebar`); Windows keeps the caption buttons,
 // overlaid in the theme colours. macOS keeps its traffic lights on the left, centred in the bar. The colours come
 // from the chosen theme (shared/appearance.ts), in step with .titlebar and --panel / --ink in styles.css.
@@ -152,6 +166,7 @@ bindIpc(ipc.handlers);
 if (headlessSelfTest) selfTestProgress('handlers bound');
 
 void app.whenReady().then(async () => {
+  if (alreadyRunning) return;
   // Headless check for CI and installer smoke tests: `Yept.exe --self-test` writes results and exits.
   if (headlessSelfTest) {
     selfTestProgress('app ready');

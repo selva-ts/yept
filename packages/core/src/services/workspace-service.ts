@@ -1,5 +1,5 @@
 // Owns the open workspace, its identity index and the file watcher, using the host for local paths and trash.
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { promises as fs } from 'node:fs';
 import { watch, type FSWatcher } from 'chokidar';
 import { IdentityStore } from '@yept/core/engine/identity/identity-store';
@@ -76,9 +76,12 @@ export class WorkspaceService {
   }
 
   private startWatching(root: string): void {
+    // The loader never reads node_modules or anything under a name starting with a dot (.git, .venv, .next, ...), so
+    // those aren't watched either: in a large repository they are most of the files. Only names below the root count.
+    const skipped = (p: string): boolean => relative(root, p).split(/[\\/]/).some((part) => part === 'node_modules' || (part.startsWith('.') && part !== '.' && part !== '..'));
     this.watcher = watch(root, {
       ignoreInitial: true,
-      ignored: (p) => /[\\/](node_modules|\.git)([\\/]|$)/.test(p) || p.includes(TEMP_PREFIX),
+      ignored: (p) => skipped(p) || p.includes(TEMP_PREFIX),
       awaitWriteFinish: { stabilityThreshold: 150, pollInterval: 50 }
     });
     this.watcher.on('all', (_event, path) => {

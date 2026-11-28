@@ -10,16 +10,16 @@
     "./services/*": "./src/services/*.ts"
   },
   "dependencies": {
-    "@usebruno/common": "0.26.0",
-    "@usebruno/converters": "0.24.0",
-    "@usebruno/filestore": "0.13.0",
-    "@usebruno/js": "0.54.0",
+    "@usebruno/common": "0.28.0",
+    "@usebruno/converters": "0.26.0",
+    "@usebruno/filestore": "0.15.0",
+    "@usebruno/js": "0.56.0",
     "@usebruno/requests": "file:../../shims/usebruno-requests",
-    "axios": "1.20.0",
-    "follow-redirects": "1.16.1",
-    "js-yaml": "4.3.1",
-    "qs": "6.16.1",
-    "tough-cookie": "6.0.2",
+    "axios": "1.21.1",
+    "follow-redirects": "1.16.3",
+    "js-yaml": "4.3.2",
+    "qs": "6.17.1",
+    "tough-cookie": "6.1.0",
     "chokidar": "5.0.0"
   },
   "engines": {

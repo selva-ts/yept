@@ -136,7 +136,25 @@ export function ResponsePane({ tab, onOpenInEditor }: { tab: Tab; onOpenInEditor
   const [forceLarge, setForceLarge] = useState(false);
   const run = tab.run;
   const viewing = tab.viewing;
-  const r = viewing?.result ?? run?.result ?? null;
+  const received = viewing?.result ?? run?.result ?? null;
+  // A large body arrives as its start only. The whole of it is loaded when asked for, and then shown like any other.
+  const [whole, setWhole] = useState<{ runId: string; text: string } | null>(null);
+  const [loadingWhole, setLoadingWhole] = useState(false);
+  const r = useMemo(
+    () => (received?.body.preview && whole?.runId === received.runId ? { ...received, body: { ...received.body, text: whole.text, preview: false } } : received),
+    [received, whole]
+  );
+  const showWhole = async (): Promise<void> => {
+    if (!received) return;
+    setLoadingWhole(true);
+    try {
+      setWhole({ runId: received.runId, text: await yept.runs.bodyText(received.runId) });
+    } catch (e) {
+      toast(errorMessage(e), 'error');
+    } finally {
+      setLoadingWhole(false);
+    }
+  };
   const kind = useMemo(() => (r && r.outcome === 'http' && !r.body.binary ? markupKind(r.body.contentType, r.body.text) : null), [r]);
   // Images and PDFs from the received bytes. A binary one has nothing else to show, so it always shows the preview.
   const media = r && r.outcome === 'http' ? mediaKind(r.body.contentType) : null;
@@ -299,9 +317,13 @@ export function ResponsePane({ tab, onOpenInEditor }: { tab: Tab; onOpenInEditor
               {partial ? (
                 <div className="truncated-note">
                   Large response: only the first {formatBytes(r.body.text.length)} are shown here.{' '}
-                  {onOpenInEditor && (
+                  {onOpenInEditor ? (
                     <button className="btn small" onClick={() => onOpenInEditor(r)}>
                       Open in editor
+                    </button>
+                  ) : (
+                    <button className="btn small" disabled={loadingWhole} onClick={() => void showWhole()}>
+                      {loadingWhole ? 'Loading…' : 'Show whole response'}
                     </button>
                   )}
                 </div>

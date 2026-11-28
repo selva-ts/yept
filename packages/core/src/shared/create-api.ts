@@ -94,6 +94,7 @@ export function createApi(invoke: Invoke, subscribe: Subscribe): YeptApi {
       cancel: (runId) => invoke('runs:cancel', runId),
       saveBody: (runId, name) => invoke('runs:save-body', runId, name),
       bodyBytes: (runId) => invoke('runs:body-bytes', runId),
+      bodyText: (runId) => invoke('runs:body-text', runId),
       curlWithSecrets: (runId, language) => invoke('runs:curl-with-secrets', runId, language),
       rawWithSecrets: (runId) => invoke('runs:raw-with-secrets', runId),
       cookieValue: (runId, index) => invoke('runs:cookie-value', runId, index)

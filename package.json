@@ -32,17 +32,17 @@
     "e2e": "npm run build && node e2e/home.mjs && node e2e/requests.mjs && node e2e/environments.mjs && node e2e/history-tests.mjs && node e2e/git-import.mjs && node e2e/git-sync.mjs && node e2e/devtools.mjs && node e2e/script-requests.mjs && node e2e/collection-runner.mjs && node e2e/response-cookies.mjs && node e2e/oauth2.mjs && node e2e/auth-modes.mjs && node e2e/multipart.mjs && node e2e/response-html.mjs && node e2e/response-tools.mjs && node e2e/proxy.mjs && node e2e/client-certs.mjs && node e2e/appearance.mjs && node e2e/about.mjs"
   },
   "dependencies": {
-    "@usebruno/common": "0.26.0",
-    "@usebruno/converters": "0.24.0",
-    "@usebruno/filestore": "0.13.0",
-    "@usebruno/js": "0.54.0",
+    "@usebruno/common": "0.28.0",
+    "@usebruno/converters": "0.26.0",
+    "@usebruno/filestore": "0.15.0",
+    "@usebruno/js": "0.56.0",
     "@usebruno/requests": "file:shims/usebruno-requests",
-    "axios": "1.20.0",
+    "axios": "1.21.1",
     "chokidar": "5.0.0",
-    "follow-redirects": "1.16.1",
-    "js-yaml": "4.3.1",
-    "qs": "6.16.1",
-    "tough-cookie": "6.0.2"
+    "follow-redirects": "1.16.3",
+    "js-yaml": "4.3.2",
+    "qs": "6.17.1",
+    "tough-cookie": "6.1.0"
   },
   "main": "out/main/index.js",
   "author": "Selva Subramaniam",
@@ -53,24 +53,25 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "5.2.0",
-    "electron": "43.7.7",
+    "electron": "43.8.13",
     "electron-builder": "26.15.3",
     "electron-vite": "5.0.0",
-    "monaco-editor": "0.57.0",
+    "monaco-editor": "0.58.0",
     "pdfjs-dist": "6.4.299",
     "playwright": "1.63.0",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "typescript": "6.0.3",
     "vite": "7.3.7",
     "vitest": "5.0.3",
-    "zustand": "5.0.15"
+    "zustand": "5.1.0"
   },
   "workspaces": [
     "packages/*",
     "apps/*"
   ],
   "overrides": {
-    "@napi-rs/canvas": "file:shims/napi-rs-canvas"
+    "@napi-rs/canvas": "file:shims/napi-rs-canvas",
+    "@usebruno/requests": "$@usebruno/requests"
   }
 }

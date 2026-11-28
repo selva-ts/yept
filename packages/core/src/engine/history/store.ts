@@ -3,6 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { AppSettings, HistoryEntry, HistorySummary, OrphanedHistory, RequestDoc, RunResult } from '../../shared/model';
 import { redactDoc, redactResult, redactText, type NamedSecret } from './redact';
+import { secretForms } from '../../shared/secret-forms';
 
 const SCHEMA_VERSION = 1;
 
@@ -130,12 +131,22 @@ export class HistoryStore {
     let truncated = input.result.body.truncated;
     let omitted = false;
     if (input.bodyBytes.length) {
-      // Text bodies are redacted (an extracted token in a login response becomes «secret:accessToken»). Binary bodies are stored as-is.
-      const bytes = input.result.body.binary ? input.bodyBytes : Buffer.from(redactText(input.bodyBytes.toString('utf8'), input.secrets), 'utf8');
       if (limit === 0) omitted = true;
-      else {
-        body = input.result.body.binary ? bytes.subarray(0, limit) : cutUtf8(bytes, limit);
-        if (body.length < bytes.length) truncated = true;
+      else if (input.result.body.binary) {
+        // Binary bodies are stored as-is.
+        body = input.bodyBytes.subarray(0, limit);
+        if (body.length < input.bodyBytes.length) truncated = true;
+      } else {
+        // Text bodies are redacted (an extracted token in a login response becomes «secret:accessToken»). Only the part
+        // that is kept is decoded and searched, plus enough beyond the limit to hold any secret that starts before it.
+        const longest = Math.max(0, ...input.secrets.flatMap((s) => secretForms(s.value)).map((form) => form.length));
+        const source = cutUtf8(input.bodyBytes, limit + longest * 4);
+        const bytes = Buffer.from(redactText(source.toString('utf8'), input.secrets), 'utf8');
+        // When the source was cut, its last `longest * 4` bytes may hold the start of a secret that redaction couldn't
+        // match (redactions shrink the text, so that edge can fall under the limit): never keep that tail.
+        const safe = source.length < input.bodyBytes.length ? Math.max(0, bytes.length - longest * 4) : bytes.length;
+        body = cutUtf8(bytes, Math.min(limit, safe));
+        if (body.length < bytes.length || source.length < input.bodyBytes.length) truncated = true;
       }
     }
     const counts = { passed: 0, failed: 0, errors: 0 };

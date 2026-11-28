@@ -69,3 +69,20 @@ it('refuses a pasted command that is not curl before touching the workspace', as
 it('rejects preview bytes for a response that is not kept', async () => {
   await expect(application.handlers.invoke('runs:body-bytes', 'missing-run')).rejects.toThrow('no longer available');
 });
+
+it('checks what the page sends before running an operation', async () => {
+  await expect(application.handlers.invoke('clipboard:write', 42)).rejects.toThrow('Expected a string');
+  expect(host.writeClipboard).not.toHaveBeenCalled();
+  await expect(application.handlers.invoke('requests:save', 'any-id', { name: 'x' })).rejects.toThrow('Invalid request document');
+  await expect(application.handlers.invoke('runs:start', 'run', 'any-id', null)).rejects.toThrow('Invalid request document');
+  await expect(application.handlers.invoke('env:save', 'collection:c', null, { name: 'dev' })).rejects.toThrow('Invalid environment');
+  await expect(application.handlers.invoke('env:set-tls', 'collection:c', 'dev', { skipVerify: 'yes' })).rejects.toThrow('Invalid TLS settings');
+  await expect(application.handlers.invoke('cookies:remove', 'collection:c', { domain: 'a' })).rejects.toThrow('Invalid cookie');
+  await expect(application.handlers.invoke('history:export', ['a', 1], true, 'x.json')).rejects.toThrow('Expected a list of strings');
+  expect(host.saveDialog).not.toHaveBeenCalled();
+});
+
+it('refuses the whole body of a run it no longer has', async () => {
+  await expect(application.handlers.invoke('runs:body-text', 'unknown-run')).rejects.toThrow('no longer available');
+  await expect(application.handlers.invoke('runs:body-text', 7)).rejects.toThrow('Expected a string');
+});

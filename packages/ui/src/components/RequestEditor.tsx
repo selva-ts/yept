@@ -320,13 +320,13 @@ export function RequestEditor({ tab }: { tab: Tab }): React.JSX.Element {
           <div className="pane" style={{ display: 'grid', gap: 12, maxWidth: 560 }}>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               Timeout
-              <input className="input mono" type="number" min={0} style={{ width: 110 }} value={d.settings.timeoutMs} readOnly={ro} onChange={(e) => setSettings({ timeoutMs: Math.max(0, Number(e.target.value) || 0) })} />
+              <input className="input mono" type="number" min={0} step={1} style={{ width: 110 }} value={d.settings.timeoutMs} readOnly={ro} onChange={(e) => setSettings({ timeoutMs: Math.max(0, Math.round(Number(e.target.value)) || 0) })} />
               <span className="mute">ms (0 = app default, 30 s)</span>
             </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" checked={d.settings.followRedirects} disabled={ro} onChange={(e) => setSettings({ followRedirects: e.target.checked })} />
               Follow redirects, up to
-              <input className="input mono" type="number" min={0} max={50} style={{ width: 70 }} value={d.settings.maxRedirects} readOnly={ro} onChange={(e) => setSettings({ maxRedirects: Math.max(0, Number(e.target.value) || 0) })} />
+              <input className="input mono" type="number" min={0} max={50} step={1} style={{ width: 70 }} value={d.settings.maxRedirects} readOnly={ro} onChange={(e) => setSettings({ maxRedirects: Math.max(0, Math.round(Number(e.target.value)) || 0) })} />
             </label>
             <label style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
               <input type="checkbox" checked={d.settings.forwardAuthorizationHeader} disabled={ro} onChange={(e) => setSettings({ forwardAuthorizationHeader: e.target.checked })} />

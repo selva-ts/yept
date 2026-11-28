@@ -2,7 +2,7 @@
 // while another is selected, and two collections that call the same host don't share cookies.
 // Session cookies live in memory only and are gone when the app closes, like a browser. Persistent cookies
 // (Expires or Max-Age) are saved to one file, encrypted with the injected cipher, until they expire.
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { Cookie, CookieJar, type SerializedCookie, type SerializedCookieJar } from 'tough-cookie';
 import type { Cipher } from '../env/local-store';
@@ -51,20 +51,65 @@ export function toView(c: SerializedCookie): CookieView {
 
 export class CookieStore {
   private jars = new Map<string, CookieJar>();
+  /** The file as this store last read or wrote it (see fileStamp). */
+  private stamp = '';
 
   constructor(private path: string, private cipher: Cipher) {
-    if (!existsSync(path)) return;
+    this.stamp = this.fileStamp();
+    for (const [key, data] of Object.entries(this.read() ?? {})) {
+      if (data.cookies.length) this.jars.set(key, CookieJar.deserializeSync(data));
+    }
+  }
+
+  /** Changes when the file is written: its modification time and size, '' when there is no file. */
+  private fileStamp(): string {
     try {
-      const parsed = JSON.parse(readFileSync(path, 'utf8')) as FileShape;
-      if (parsed?.version !== 1 || typeof parsed.data !== 'string') return;
-      const all = JSON.parse(cipher.decrypt(parsed.data)) as Record<string, SerializedCookieJar>;
+      const s = statSync(this.path);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return '';
+    }
+  }
+
+  /** The saved jars with their unexpired cookies, or null when there is no file or it can't be read here. */
+  private read(): Record<string, SerializedCookieJar> | null {
+    if (!existsSync(this.path)) return null;
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as FileShape;
+      if (parsed?.version !== 1 || typeof parsed.data !== 'string') return null;
+      const all = JSON.parse(this.cipher.decrypt(parsed.data)) as Record<string, SerializedCookieJar>;
       const now = Date.now();
+      const out: Record<string, SerializedCookieJar> = {};
       for (const [key, data] of Object.entries(all)) {
-        const cookies = (data.cookies ?? []).filter((c) => (expiry(c)?.getTime() ?? Infinity) > now);
-        if (cookies.length) this.jars.set(key, CookieJar.deserializeSync({ ...data, cookies }));
+        out[key] = { ...data, cookies: (data.cookies ?? []).filter((c) => (expiry(c)?.getTime() ?? Infinity) > now) };
       }
+      return out;
     } catch {
       // Unreadable or written by another Windows user: start empty rather than block requests.
+      return null;
+    }
+  }
+
+  /**
+   * Another window (the extension runs once per VS Code window) or another copy of the app may have saved the file
+   * since. Its persistent cookies replace this store's, so a later save here doesn't undo them; session cookies were
+   * never in the file and stay as they are.
+   */
+  private sync(): void {
+    const stamp = this.fileStamp();
+    if (stamp === this.stamp) return;
+    this.stamp = stamp;
+    const saved = this.read();
+    if (!saved) return;
+    const id = (c: SerializedCookie): string => JSON.stringify([c.domain, c.path ?? '/', c.key]);
+    for (const key of new Set([...this.jars.keys(), ...Object.keys(saved)])) {
+      const mine = this.jars.get(key)?.serializeSync();
+      const persistent = saved[key]?.cookies ?? [];
+      const taken = new Set(persistent.map(id));
+      const session = (mine?.cookies ?? []).filter((c) => !isPersistent(c) && !taken.has(id(c)));
+      const base = saved[key] ?? mine;
+      if (!base || (!persistent.length && !session.length)) this.jars.delete(key);
+      else this.jars.set(key, CookieJar.deserializeSync({ ...base, cookies: [...persistent, ...session] }));
     }
   }
 
@@ -74,6 +119,7 @@ export class CookieStore {
   }
 
   private jar(collectionDir: string, env: string): CookieJar {
+    this.sync();
     const k = this.key(collectionDir, env);
     let j = this.jars.get(k);
     if (!j) {
@@ -102,9 +148,11 @@ export class CookieStore {
       if (data && cookies.length) all[key] = { ...data, cookies };
     }
     mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = `${this.path}.tmp`;
+    // A name of its own, so two processes saving at once never write into the same temp file.
+    const tmp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify({ version: 1, data: this.cipher.encrypt(JSON.stringify(all)) } satisfies FileShape), 'utf8');
     renameSync(tmp, this.path);
+    this.stamp = this.fileStamp();
   }
 
   forRun(collectionDir: string, env: string): RunCookies {
@@ -128,6 +176,7 @@ export class CookieStore {
       },
       serialize: () => this.serialized(collectionDir, env),
       replace: (data) => {
+        this.sync();
         this.jars.set(this.key(collectionDir, env), CookieJar.deserializeSync(data));
         this.save();
       }

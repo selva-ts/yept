@@ -1,7 +1,7 @@
 // Per-machine data that must never reach the repository: local overrides, secret values
 // (encrypted by an injected cipher, Windows DPAPI via Electron safeStorage in the app), the active
 // environment per collection, and TLS settings per environment.
-import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
+import { readFileSync, existsSync, writeFileSync, renameSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { ClientCertificate, TlsSettings } from '../../shared/model';
 
@@ -33,16 +33,43 @@ const DEFAULT_TLS: TlsSettings = { skipVerify: false, caFile: '' };
 
 export class LocalStore {
   private data: FileShape = { version: 1, collections: {} };
+  /** The file as this store last read or wrote it (see fileStamp). */
+  private stamp = '';
 
   constructor(private path: string, private cipher: Cipher) {
-    if (existsSync(path)) {
-      try {
-        const parsed = JSON.parse(readFileSync(path, 'utf8'));
-        if (parsed?.version === 1 && parsed.collections) this.data = parsed;
-      } catch {
-        // A damaged file is replaced on the next save rather than blocking the app; secrets are re-entered.
-      }
+    this.load();
+  }
+
+  /** Changes when the file is written: its modification time and size, '' when there is no file. */
+  private fileStamp(): string {
+    try {
+      const s = statSync(this.path);
+      return `${s.mtimeMs}:${s.size}`;
+    } catch {
+      return '';
     }
+  }
+
+  private load(): void {
+    this.stamp = this.fileStamp();
+    if (!existsSync(this.path)) {
+      this.data = { version: 1, collections: {} };
+      return;
+    }
+    try {
+      const parsed = JSON.parse(readFileSync(this.path, 'utf8'));
+      if (parsed?.version === 1 && parsed.collections) this.data = parsed;
+    } catch {
+      // A damaged file is replaced on the next save rather than blocking the app; secrets are re-entered.
+    }
+  }
+
+  /**
+   * Another window (the extension runs once per VS Code window) or another copy of the app may have written the file
+   * since: take its version before reading or changing anything, so one never saves over the other's secrets.
+   */
+  private sync(): void {
+    if (this.fileStamp() !== this.stamp) this.load();
   }
 
   // Keys are collection folders; Windows paths compare case-insensitively.
@@ -51,6 +78,7 @@ export class LocalStore {
   }
 
   private col(collectionDir: string): CollectionLocal {
+    this.sync();
     const k = this.key(collectionDir);
     this.data.collections[k] ??= { envs: {} };
     return this.data.collections[k];
@@ -64,9 +92,11 @@ export class LocalStore {
 
   private save(): void {
     mkdirSync(dirname(this.path), { recursive: true });
-    const tmp = `${this.path}.tmp`;
+    // A name of its own, so two processes saving at once never write into the same temp file.
+    const tmp = `${this.path}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8');
     renameSync(tmp, this.path);
+    this.stamp = this.fileStamp();
   }
 
   activeEnv(collectionDir: string): string | undefined {
@@ -125,6 +155,7 @@ export class LocalStore {
 
   /** Every decrypted secret value stored for these collections (for the pre-commit leak check). */
   allSecretValues(collectionDirs: string[]): string[] {
+    this.sync();
     const out: string[] = [];
     for (const dir of collectionDirs) {
       const c = this.data.collections[this.key(dir)];

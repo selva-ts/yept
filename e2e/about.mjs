@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const { version } = JSON.parse(await fs.readFile(join(root, 'package.json'), 'utf8'));
+const filestore = JSON.parse(await fs.readFile(join(root, 'node_modules', '@usebruno', 'filestore', 'package.json'), 'utf8')).version;
 const tmp = await fs.mkdtemp(join(tmpdir(), 'yept-e2e-'));
 const workspace = join(tmp, 'collections');
 const userData = join(tmp, 'user-data');
@@ -24,7 +25,7 @@ try {
   await page.getByRole('button', { name: 'About Yept and third-party notices…' }).click();
   const dialog = page.getByRole('dialog', { name: 'About Yept' });
   await dialog.getByText(`Yept ${version}`, { exact: false }).waitFor();
-  await dialog.getByText('@usebruno/filestore@0.13.0', { exact: false }).waitFor();
+  await dialog.getByText(`@usebruno/filestore@${filestore}`, { exact: false }).waitFor();
   await dialog.getByText('Yept third-party notices', { exact: false }).waitFor();
   console.log('PASS About shows packaged version and third-party notices');
 } finally {
