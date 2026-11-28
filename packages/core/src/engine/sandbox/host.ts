@@ -99,6 +99,8 @@ export interface RawResult {
 interface Slot {
   worker: Worker;
   busy: boolean;
+  /** The worker stopped between jobs: a new one starts with the next job. */
+  dead?: boolean;
 }
 
 export interface SandboxOptions {
@@ -118,12 +120,26 @@ export class SandboxHost {
 
   constructor(private workerPath: string | URL, private options: SandboxOptions = {}) {
     this.timeoutMs = options.timeoutMs ?? 5000;
-    for (let i = 0; i < (options.poolSize ?? 2); i++) this.slots.push({ worker: this.spawn(), busy: false });
+    for (let i = 0; i < (options.poolSize ?? 2); i++) {
+      const slot = { busy: false } as Slot;
+      slot.worker = this.spawn(slot);
+      this.slots.push(slot);
+    }
   }
 
-  private spawn(): Worker {
+  /**
+   * A worker for a slot. A worker that fails or exits while no job is running (during a job, the job reports it) is
+   * only marked: an 'error' nobody listens for would stop the whole process, and starting a new worker straight away
+   * would loop when the worker can't start at all.
+   */
+  private spawn(slot: Slot): Worker {
     const w = new Worker(this.workerPath, { resourceLimits: { maxOldGenerationSizeMb: this.options.maxOldGenerationSizeMb ?? 256 } });
     w.unref();
+    const stopped = (): void => {
+      if (slot.worker === w && !slot.busy) slot.dead = true;
+    };
+    w.on('error', stopped);
+    w.on('exit', stopped);
     return w;
   }
 
@@ -151,6 +167,10 @@ export class SandboxHost {
       this.release(slot);
       return cancelled();
     }
+    if (slot.dead) {
+      slot.dead = false;
+      slot.worker = this.spawn(slot);
+    }
     const id = ++jobSeq;
     // Ends every bru.sendRequest still in flight when the script finishes, times out or is cancelled.
     const sends = new AbortController();
@@ -165,9 +185,10 @@ export class SandboxHost {
         sends.abort();
         slot.worker.off('message', onMessage);
         slot.worker.off('error', onError);
+        slot.worker.off('exit', onExit);
         if (replace) {
           void slot.worker.terminate();
-          slot.worker = this.spawn();
+          slot.worker = this.spawn(slot);
         }
         this.release(slot);
         // Requests stopped by the abort above finish quickly; waiting lets the caller record them with this result.
@@ -195,6 +216,8 @@ export class SandboxHost {
         else finish({ ok: false, error: m.error, envVariables: null, runtimeVariables: null, logs: m.logs, results: m.result?.results });
       };
       const onError = (e: Error): void => finish({ ok: false, error: `Sandbox crashed: ${e.message}`, envVariables: null, runtimeVariables: null, logs: [] }, true);
+      // A worker that exits without an error would otherwise leave the script waiting for its time limit.
+      const onExit = (): void => finish({ ok: false, error: 'Sandbox crashed: the script worker stopped', envVariables: null, runtimeVariables: null, logs: [] }, true);
       const timer = setTimeout(() => {
         const waiting = inFlight.size ? ', while waiting for bru.sendRequest (requests a script sends count towards its time limit)' : '';
         finish({ ok: false, error: `Script timed out after ${this.timeoutMs} ms and was stopped${waiting}`, envVariables: null, runtimeVariables: null, logs: [] }, true);
@@ -203,6 +226,7 @@ export class SandboxHost {
       hooks.signal?.addEventListener('abort', onCancel, { once: true });
       slot.worker.on('message', onMessage);
       slot.worker.once('error', onError);
+      slot.worker.once('exit', onExit);
       slot.worker.postMessage({ id, ...job });
     });
   }

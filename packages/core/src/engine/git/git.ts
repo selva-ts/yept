@@ -90,7 +90,7 @@ export function explainGitError(r: GitResult, action: 'commit' | 'push' | 'statu
   if (/would be overwritten|Please commit your changes|local changes.*overwritten/is.test(e)) return 'Local changes would be overwritten. Commit or discard them first, then try again.';
   if (/\[rejected\]|non-fast-forward|fetch first|Updates were rejected/i.test(e)) return 'The remote has commits you don\'t have yet. Use Pull or Sync to fetch them. If the branches have diverged, use your usual Git tool. Yept never force-pushes.';
   if (/index.lock|another git process/i.test(e)) return 'Another Git operation is using this repository. Wait for it to finish, then refresh.';
-  if (/Authentication failed|could not read Username|terminal prompts disabled|403|Permission denied|access denied/i.test(e)) return 'Git could not sign in to the remote. Sign in once with your usual Git tool (Git Credential Manager), then try again.';
+  if (/Authentication failed|could not read Username|terminal prompts disabled|error: 403|HTTP 403|403 Forbidden|Permission denied|access denied/i.test(e)) return 'Git could not sign in to the remote. Sign in once with your usual Git tool (Git Credential Manager), then try again.';
   if (/Could not resolve host|unable to access|Connection timed out|Failed to connect/i.test(e)) return 'Git could not reach the remote. Check the network or VPN.';
   if (/pre-commit hook|hook .* failed|husky/i.test(e) && action === 'commit') return 'A Git hook rejected the commit. See the output below.';
   if (/nothing to commit|no changes added/i.test(e)) return 'There is nothing to commit for the selected files.';
@@ -155,7 +155,8 @@ export class Git {
       this.run(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], root),
       this.run(['remote', 'get-url', 'origin'], root),
       this.run(['for-each-ref', '--format=%(refname:short)', 'refs/heads/'], root),
-      this.run(['status', '--porcelain=v2', '-z', '--untracked-files=all'], root),
+      // Only whether anything changed is used here, so untracked folders are reported as one entry, not file by file.
+      this.run(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], root),
       this.run(['rev-parse', '--absolute-git-dir'], root)
     ]);
     const branch = b.ok ? b.stdout.trim() : null;
@@ -229,8 +230,8 @@ export class Git {
     return { result: r, explanation: r.ok ? undefined : explainGitError(r, 'switch') };
   }
 
-  private async upstreamTarget(root: string): Promise<{ remote: string; ref: string } | null> {
-    const { branch } = await this.info(root);
+  /** `branch` is the current branch, from the info() the caller already has. */
+  private async upstreamTarget(root: string, branch: string | null): Promise<{ remote: string; ref: string } | null> {
     if (!branch) return null;
     const [remote, ref] = await Promise.all([
       this.run(['config', '--get', `branch.${branch}.remote`], root),
@@ -242,7 +243,7 @@ export class Git {
   async fetch(root: string): Promise<GitActionResult> {
     const info = await this.info(root);
     if (info.blockedReason) return refused(info.blockedReason);
-    const target = await this.upstreamTarget(root);
+    const target = await this.upstreamTarget(root, info.branch);
     if (!target) return refused('This branch has no upstream. Push and set an upstream first, or configure one with your usual Git tool.');
     const r = await this.run(['fetch', '--', target.remote], root);
     return { result: r, explanation: r.ok ? undefined : explainGitError(r, 'fetch') };
@@ -252,7 +253,7 @@ export class Git {
     const info = await this.info(root);
     if (info.blockedReason) return refused(info.blockedReason);
     if (!info.branch) return refused('HEAD is detached. Switch to a local branch before pulling.');
-    const target = await this.upstreamTarget(root);
+    const target = await this.upstreamTarget(root, info.branch);
     if (!target) return refused('This branch has no upstream. Push and set an upstream first, or configure one with your usual Git tool.');
     // Explicit flags override repository preferences for rebase and automatic stashing.
     const r = await this.run(['pull', '--ff-only', '--no-rebase', '--no-autostash', '--', target.remote, target.ref], root);
@@ -378,7 +379,7 @@ export class Git {
     if (!info.branch) throw new Error('HEAD is detached: check out a branch with your Git tool first');
     let args: string[];
     if (info.upstream) {
-      const target = await this.upstreamTarget(root);
+      const target = await this.upstreamTarget(root, info.branch);
       if (!target) return refused('The upstream configuration has changed. Refresh and try again.');
       args = ['push', '--', target.remote, `HEAD:${target.ref}`];
     } else if (setUpstream) {

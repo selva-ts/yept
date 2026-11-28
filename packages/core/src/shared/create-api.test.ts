@@ -72,6 +72,7 @@ const CHANNELS: [string, string, number][] = [
   ['runs.cancel', 'runs:cancel', 1],
   ['runs.saveBody', 'runs:save-body', 2],
   ['runs.bodyBytes', 'runs:body-bytes', 1],
+  ['runs.bodyText', 'runs:body-text', 1],
   ['runs.curlWithSecrets', 'runs:curl-with-secrets', 2],
   ['runs.rawWithSecrets', 'runs:raw-with-secrets', 1],
   ['runs.cookieValue', 'runs:cookie-value', 2],

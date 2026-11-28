@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 - 2026-11-11
+## 0.9.0 - 2026-11-28
 
 ### Added
 
@@ -18,6 +18,11 @@
 ### Changed
 
 - macOS CI builds Apple Silicon and Intel packages in separate jobs.
+- The desktop app checks everything its window sends before acting on it, the same checks the VS Code extension uses.
+- Large response bodies reach the window as a preview; the whole body is fetched only when asked.
+- Starting the desktop app again shows the window that is already open.
+- Secrets are redacted in URL-encoded, form-encoded and JSON-escaped forms too.
+- Dependency updates for security fixes: Bruno packages, axios, follow-redirects, js-yaml, Monaco, React and Electron 43.8.13.
 
 ### Fixed
 

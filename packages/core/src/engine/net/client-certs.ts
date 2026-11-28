@@ -40,9 +40,11 @@ export function certificateFor<T extends { host: string }>(list: T[] | undefined
 }
 
 /** Plain words for what OpenSSL (Node) or BoringSSL (Electron) says about a certificate or key it can't use. */
-function explain(e: Error, c: ClientCertificate, passphrase: string | undefined): string {
+function explain(e: Error, c: ClientCertificate, passphrase: string | undefined, encryptedKey: boolean): string {
   const m = e.message;
-  if (/mac verify failure|bad decrypt|bad password|BAD_DECRYPT|INCORRECT_PASSWORD|interrupted or cancelled|PKCS12_parse/i.test(m)) {
+  // Some OpenSSL builds (macOS) report a wrong passphrase on an encrypted PEM key only as a decoder failure.
+  const decoderFailure = /unsupported|DECODER|no start line|NO_START_LINE/i.test(m);
+  if (/mac verify failure|bad decrypt|bad password|BAD_DECRYPT|INCORRECT_PASSWORD|interrupted or cancelled|PKCS12_parse/i.test(m) || (encryptedKey && decoderFailure)) {
     return passphrase ? 'the passphrase is wrong' : 'it needs a passphrase';
   }
   if (/key values mismatch|KEY_VALUES_MISMATCH/i.test(m)) return "the key doesn't belong to the certificate";
@@ -80,7 +82,8 @@ export async function loadClientCertificates(list: ClientCertificate[], passphra
     try {
       tls.createSecureContext({ pfx: loaded.pfx, cert: loaded.cert, key: loaded.key, passphrase });
     } catch (e) {
-      throw new ClientCertificateError(`Can't use the client certificate for ${host}: ${explain(e as Error, c, passphrase)}`);
+      const encryptedKey = !!loaded.key && /-----BEGIN [A-Z ]*ENCRYPTED|Proc-Type: 4,ENCRYPTED/.test(loaded.key.toString('latin1', 0, 4096));
+      throw new ClientCertificateError(`Can't use the client certificate for ${host}: ${explain(e as Error, c, passphrase, encryptedKey)}`);
     }
     out.push(loaded);
   }

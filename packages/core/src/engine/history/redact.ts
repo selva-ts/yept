@@ -1,6 +1,7 @@
 // Redaction applied before anything is written to history.
 import type { RequestDoc, RunResult } from '../../shared/model';
 import { cookieMetadata } from '../../shared/run-cookies';
+import { secretForms } from '../../shared/secret-forms';
 
 export interface NamedSecret {
   name: string;
@@ -10,12 +11,18 @@ export interface NamedSecret {
 const SENSITIVE_HEADERS = /^(authorization|proxy-authorization|cookie|set-cookie|x-amz-security-token)$/i;
 export const REDACTED = '«redacted»';
 
-/** Replaces every known secret value with «secret:name». Longest values first, so overlapping secrets mask fully. */
+/**
+ * Replaces every known secret value with «secret:name», in each form it can be sent in (as typed, URL-encoded,
+ * form-encoded, JSON-escaped). Longest first, so overlapping secrets mask fully.
+ */
 export function redactText(text: string, secrets: NamedSecret[]): string {
-  let out = text;
-  for (const s of [...secrets].filter((x) => x.value.length >= 4).sort((a, b) => b.value.length - a.value.length)) {
-    out = out.split(s.value).join(`«secret:${s.name}»`);
+  const forms = new Map<string, string>();
+  for (const s of secrets) {
+    if (s.value.length < 4) continue;
+    for (const form of secretForms(s.value)) if (!forms.has(form)) forms.set(form, s.name);
   }
+  let out = text;
+  for (const [form, name] of [...forms].sort((a, b) => b[0].length - a[0].length)) out = out.split(form).join(`«secret:${name}»`);
   return out;
 }
 

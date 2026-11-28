@@ -17,6 +17,7 @@ import { ProxyError, proxyAgents, proxyName, type ProxyRouter } from '../net/pro
 import type { LoadedClientCertificate } from '../net/client-certs';
 import { AUTH_MODES, OAUTH2_AUTHORIZATION_CODE, isOAuth2Grant, type AuthConfig, type CookieUse, type ExtractionResult, type HttpMethod, type KeyValue, type NetworkHop, type OAuth2Use, type RequestDoc, type RunResult, type ScriptRequest, type ScriptStage, type SettingsDoc, type TestResult, type TimelineEntry } from '../../shared/model';
 import { findUnresolved } from '../../shared/vars';
+import { secretForms } from '../../shared/secret-forms';
 import { emptyEnvLayer, envVariables, resolveLayers, type VarLayers } from '../env/variables';
 import type { RawResult, SandboxHooks, SandboxHost, ScriptSendReply, SandboxRequest, SandboxResponse, SandboxResult } from '../sandbox/host';
 import type { RunCookies } from '../cookies/cookie-store';
@@ -111,15 +112,24 @@ const newAgents = (tls?: RunOptions['tls'], extra: http.AgentOptions = {}, proxy
   return proxy || certs ? proxyAgents(proxy, httpOptions, httpsOptions, certs) : { http: new http.Agent(httpOptions), https: new https.Agent(httpsOptions) };
 };
 
+// One set of agents per TLS and proxy configuration, most recently used last. Old ones are closed, so a long session
+// that goes through many configurations (edited CA files, certificates, proxy settings) doesn't keep them all.
+const MAX_AGENT_SETS = 16;
 const agentCache = new Map<string, Agents>();
 export function getAgents(tls?: RunOptions['tls'], proxy?: ProxyRouter): Agents {
   // Keyed by the full CA content: certificates of the same length often share their opening characters.
   const certs = (tls?.clientCertificates ?? []).map((c) => [c.host, c.pfx?.toString('base64'), c.cert?.toString('base64'), c.key?.toString('base64'), c.passphrase]);
   const key = createHash('sha256').update(JSON.stringify([!!tls?.skipVerify, tls?.ca ?? [], proxy?.key ?? '', certs])).digest('hex');
   let a = agentCache.get(key);
-  if (!a) {
-    a = newAgents(tls, {}, proxy);
-    agentCache.set(key, a);
+  if (a) agentCache.delete(key);
+  else a = newAgents(tls, {}, proxy);
+  agentCache.set(key, a);
+  while (agentCache.size > MAX_AGENT_SETS) {
+    const oldest = agentCache.keys().next().value!;
+    const old = agentCache.get(oldest)!;
+    agentCache.delete(oldest);
+    old.http.destroy();
+    old.https.destroy();
   }
   return a;
 }
@@ -247,7 +257,11 @@ export function prepare(doc: RequestDoc, vars: Record<string, unknown>, auth: Au
   const I = (s: string): string => String(interpolate(s, vars));
   let url = I(doc.url.trim());
   if (!url) throw new PrepareError('URL is empty');
-  for (const p of pathParams) url = url.replace(new RegExp(`/:${p.name}(?=/|\\?|#|$)`, 'g'), `/${encodeURIComponent(I(p.value))}`);
+  // The name is literal text (it may hold . or other pattern characters), and so is the value put in its place.
+  for (const p of pathParams) {
+    const value = `/${encodeURIComponent(I(p.value))}`;
+    url = url.replace(new RegExp(`/:${p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/|\\?|#|$)`, 'g'), () => value);
+  }
   if (!brunoUtils.hasExplicitScheme(url)) url = `${brunoUtils.DEFAULT_SCHEME}${url}`;
   if (auth.mode === 'apikey' && auth.apikey.placement === 'queryparams' && auth.apikey.key) {
     url += `${url.includes('?') ? '&' : '?'}${encodeURIComponent(I(auth.apikey.key))}=${encodeURIComponent(I(auth.apikey.value))}`;
@@ -350,9 +364,9 @@ function looksBinary(buf: Buffer, contentType: string): boolean {
   return buf.subarray(0, 1024).includes(0);
 }
 
-/** Replaces every known secret value with a mask, so results and timelines never show them. */
+/** Replaces every known secret value, in each form it can be sent in, with a mask, so results and timelines never show them. */
 function masker(secrets: string[]): (s: string) => string {
-  const list = [...new Set(secrets.filter((v) => v && v.length >= 4))].sort((a, b) => b.length - a.length);
+  const list = [...new Set(secrets.filter((v) => v && v.length >= 4).flatMap(secretForms))].sort((a, b) => b.length - a.length);
   return (s) => list.reduce((acc, v) => acc.split(v).join('••••••'), s);
 }
 
@@ -941,11 +955,16 @@ export async function run(doc: RequestDoc, opts: RunOptions): Promise<RunOutput>
   }
 
   // ---------- post-response: variables (token extraction), then scripts (request, folders, collection) ----------
+  const postVars = enabled(snapshot.vars.res);
+  const postScripts = [snapshot.script.res, ...[...(opts.inherited?.folders ?? [])].reverse().map((f) => f.script.res), opts.inherited?.collection.script.res].filter((s): s is string => !!s?.trim());
+  // Parsed only when post-response variables, scripts, assertions or tests will read it (none run on a cut-off body).
   let data: unknown = text;
-  try {
-    data = JSON.parse(text);
-  } catch {
-    /* not JSON */
+  if (!truncated && (postVars.length || postScripts.length || hasTests)) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      /* not JSON */
+    }
   }
   const sandboxResponse: SandboxResponse = {
     status: response.status,
@@ -955,7 +974,6 @@ export async function run(doc: RequestDoc, opts: RunOptions): Promise<RunOutput>
     responseTime: at()
   };
   const sreq: SandboxRequest = { ...sandboxRequest(), method: prepared.method, url: prepared.url, headers: prepared.headers, data: prepared.multipart ? sandboxRequest().data : prepared.data };
-  const postVars = enabled(snapshot.vars.res);
   if (postVars.length) {
     if (truncated) clearExtractions('Not run: the response exceeded the processing limit');
     else {
@@ -980,7 +998,6 @@ export async function run(doc: RequestDoc, opts: RunOptions): Promise<RunOutput>
       }
     }
   }
-  const postScripts = [snapshot.script.res, ...[...(opts.inherited?.folders ?? [])].reverse().map((f) => f.script.res), opts.inherited?.collection.script.res].filter((s): s is string => !!s?.trim());
   if (postScripts.length && truncated) scriptErrors.push({ stage: 'post-response', message: 'Not run: the response exceeded the processing limit' });
   else for (const script of postScripts) await runScript('post-response', { kind: 'post-response', script, request: sreq, response: sandboxResponse, ...jobBase() });
 

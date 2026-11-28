@@ -278,6 +278,11 @@ export interface YeptApi {
      * history body. Refused above MEDIA_PREVIEW_MAX_BYTES.
      */
     bodyBytes: (runId: string) => Promise<string>;
+    /**
+     * The whole response body as text, for a result whose body came as a preview: as received for recent runs, else
+     * the stored history body. Desktop only; the extension opens the body in an editor instead.
+     */
+    bodyText: (runId: string) => Promise<string>;
     /** The request as a cURL command (or as code in another language) with secrets and cookies included. Only for recent runs of this session. */
     curlWithSecrets: (runId: string, language?: SnippetLanguage) => Promise<string>;
     /** The raw HTTP request head of the last request sent, with secrets and cookies. Only for recent runs of this session. */

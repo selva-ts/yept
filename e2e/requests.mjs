@@ -188,6 +188,17 @@ try {
   await page.emulateMedia({ colorScheme: 'dark' });
   await page.waitForTimeout(300);
   await shot('06-dark');
+
+  // 12. A large response reaches the page as its start only; the whole body is loaded when asked for.
+  await page.getByLabel('Method').selectOption('GET');
+  await page.getByLabel('URL', { exact: true }).fill(`${base}/big?mb=3`);
+  await page.getByLabel('URL', { exact: true }).press('Control+Enter');
+  const partial = page.locator('.response .truncated-note', { hasText: 'only the first' });
+  await partial.waitFor({ timeout: 20000 });
+  check('large response arrives as a preview', (await partial.innerText()).includes('2.00 MB'), await partial.innerText());
+  await partial.getByRole('button', { name: 'Show whole response' }).click();
+  await page.locator('.response .truncated-note', { hasText: 'Large response shown as raw text' }).waitFor({ timeout: 20000 });
+  check('whole response loads on request', await partial.count() === 0);
 } catch (e) {
   check('scenario completed', false, e.message.split('\n')[0]);
   await shot('99-failure').catch(() => {});

@@ -154,3 +154,52 @@ describe('HistoryStore', () => {
     expect(withBodies).not.toContain(TOKEN);
   });
 });
+
+describe('HistoryStore: large text bodies', () => {
+  it('redacts a secret that starts before the body limit and is cut by it', () => {
+    settings = { ...settings, historyBodyLimitMb: 1 };
+    const limit = 1024 * 1024;
+    // The token starts 4 bytes before the limit; megabytes more follow.
+    const text = 'a'.repeat(limit - 4) + TOKEN + 'b'.repeat(3 * limit);
+    const s = store.add(input({ bodyBytes: Buffer.from(text), result: result({ body: { text, contentType: 'text/plain', truncated: false, binary: false } }) }));
+    const stored = store.body(s.runId)!.toString('utf8');
+    expect(s.bodyTruncated).toBe(true);
+    expect(stored.length).toBeLessThanOrEqual(limit);
+    expect(stored).not.toContain(TOKEN.slice(0, 4));
+    expect(stored.startsWith('a'.repeat(1000))).toBe(true);
+    expect(stored.slice(limit - 4)).toBe('«'.slice(0, 1) + 'se'.slice(0, 2));
+  });
+
+  it('drops a secret cut at the end of the searched part even when redactions shrink the text under the limit', () => {
+    settings = { ...settings, historyBodyLimitMb: 1 };
+    const limit = 1024 * 1024;
+    const big = Array.from({ length: 1000 }, (_, i) => String.fromCharCode(65 + ((i * 7) % 26))).join('');
+    const secrets = [{ name: 'big', value: big }];
+    // Five copies shrink the text by ~4.9 KB, more than the 4 KB searched past the limit, so the cut edge falls under it.
+    const head = big.repeat(5);
+    const filler = 'a'.repeat(limit + big.length * 4 - head.length - 10);
+    const text = head + filler + big + 'b'.repeat(limit);
+    const s = store.add(input({ bodyBytes: Buffer.from(text), secrets, result: result({ body: { text, contentType: 'text/plain', truncated: false, binary: false } }) }));
+    const stored = store.body(s.runId)!.toString('utf8');
+    expect(s.bodyTruncated).toBe(true);
+    expect(stored.startsWith('«secret:big»'.repeat(5))).toBe(true);
+    expect(stored).not.toContain(big.slice(0, 10));
+  });
+
+  it('keeps a body under the limit whole and unmarked', () => {
+    const text = `{"token":"${TOKEN}","rest":"${'x'.repeat(5000)}"}`;
+    const s = store.add(input({ bodyBytes: Buffer.from(text), result: result({ body: { text, contentType: 'application/json', truncated: false, binary: false } }) }));
+    expect(s.bodyTruncated).toBe(false);
+    expect(store.body(s.runId)!.toString('utf8')).toBe(text.replace(TOKEN, '«secret:accessToken»'));
+  });
+
+  it('marks a multi-megabyte body without a secret as cut at the limit', () => {
+    settings = { ...settings, historyBodyLimitMb: 1 };
+    const text = 'é'.repeat(1024 * 1024);
+    const s = store.add(input({ bodyBytes: Buffer.from(text), secrets: [], result: result({ body: { text, contentType: 'text/plain', truncated: false, binary: false } }) }));
+    const stored = store.body(s.runId)!;
+    expect(s.bodyTruncated).toBe(true);
+    expect(stored.length).toBe(1024 * 1024);
+    expect(stored.toString('utf8')).toBe('é'.repeat(512 * 1024));
+  });
+});

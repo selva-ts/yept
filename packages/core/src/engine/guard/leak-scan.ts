@@ -1,6 +1,8 @@
 // Secret-leak check run before a commit. It blocks, with findings, when a file about to be committed
 // contains something that looks like a real credential. False positives are acceptable; a token in Git history is not.
 const JWT = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+// For yes/no checks. A /g pattern remembers where test() stopped, and matchAll() would start the next line from there.
+const IS_JWT = new RegExp(JWT.source);
 const BEARER = /\b(Bearer|Basic)\s+([A-Za-z0-9._~+/=-]{12,})/g;
 const SECRET_KEY = /^\s*(?:-\s*)?(token|password|passwd|secret|client_secret|clientSecret|api[_-]?key|apiKey|access_token|accessToken|refresh_token)\s*:\s*(.+?)\s*$/i;
 const HAS_VAR = /\{\{[^}]+\}\}/;
@@ -29,7 +31,7 @@ export function scanForLeaks(files: { path: string; text: string }[], localSecre
         if (!findings.some((x) => x.path === f.path && x.line === i + 1 && x.kind === kind)) findings.push({ path: f.path, line: i + 1, kind, reason, excerpt: mask(line.trim(), value) });
       };
       for (const m of line.matchAll(JWT)) add('jwt', 'Looks like a JSON Web Token (a real bearer token).', m[0]);
-      for (const m of line.matchAll(BEARER)) if (!HAS_VAR.test(m[2]) && !JWT.test(m[2])) add('bearer', `A literal ${m[1]} credential instead of a {{variable}}.`, m[2]);
+      for (const m of line.matchAll(BEARER)) if (!HAS_VAR.test(m[2]) && !IS_JWT.test(m[2])) add('bearer', `A literal ${m[1]} credential instead of a {{variable}}.`, m[2]);
       const k = SECRET_KEY.exec(line);
       // One finding per line is enough: a JWT already explains why a credential field is flagged.
       if (k && !findings.some((x) => x.path === f.path && x.line === i + 1)) {

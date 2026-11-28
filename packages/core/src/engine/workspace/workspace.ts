@@ -67,6 +67,8 @@ export class WorkspaceError extends Error {}
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'environments', '.yept']);
 const OWN_WRITE_WINDOW_MS = 2000;
+/** The watcher reports a write within moments; marks older than this are dropped so the list doesn't grow all session. */
+const OWN_WRITE_KEEP_MS = 60_000;
 
 const toPosix = (p: string): string => p.split(sep).join('/');
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('hex');
@@ -201,13 +203,26 @@ export class Workspace {
   // ---------- tree ----------
 
   snapshot(): WorkspaceSnapshot {
+    // Grouped by parent folder once, so building the tree doesn't go through every folder and request per folder.
+    const group = <T>(items: Iterable<T>, parent: (item: T) => string): Map<string, T[]> => {
+      const out = new Map<string, T[]>();
+      for (const item of items) {
+        const key = parent(item);
+        const list = out.get(key);
+        if (list) list.push(item);
+        else out.set(key, [item]);
+      }
+      return out;
+    };
+    const foldersIn = group(this.folders.values(), (f) => dirname(f.dir));
+    const requestsIn = group(this.requests.values(), (r) => dirname(r.file));
     const nodeFor = (c: CollectionEntry, dir: string): TreeNode[] => {
-      const folders = [...this.folders.values()]
-        .filter((f) => f.collection === c && dirname(f.dir) === dir)
+      const folders = (foldersIn.get(dir) ?? [])
+        .filter((f) => f.collection === c)
         .sort((a, b) => a.seq - b.seq || a.name.localeCompare(b.name))
         .map((f): TreeNode => ({ id: f.id, kind: 'folder', name: f.name, path: this.rel(f.dir), readOnly: c.format === 'bru', children: nodeFor(c, f.dir) }));
-      const reqs = [...this.requests.values()]
-        .filter((r) => r.collection === c && dirname(r.file) === dir)
+      const reqs = (requestsIn.get(dir) ?? [])
+        .filter((r) => r.collection === c)
         .sort((a, b) => a.seq - b.seq || String(a.raw.name).localeCompare(String(b.raw.name)))
         .map((r): TreeNode => ({ id: r.id, kind: 'request', name: String(r.raw.name), path: this.rel(r.file), method: toRequestDoc(r.raw).method, readOnly: c.format === 'bru' }));
       return [...folders, ...reqs];
@@ -604,7 +619,9 @@ export class Workspace {
   }
 
   private markOwn(absPath: string, content?: string): void {
-    this.ownWrites.set(absPath, { at: Date.now(), hash: content === undefined ? undefined : hashOf(content) });
+    const now = Date.now();
+    for (const [path, w] of this.ownWrites) if (now - w.at > OWN_WRITE_KEEP_MS) this.ownWrites.delete(path);
+    this.ownWrites.set(absPath, { at: now, hash: content === undefined ? undefined : hashOf(content) });
   }
 
   private async write(absPath: string, content: string): Promise<void> {

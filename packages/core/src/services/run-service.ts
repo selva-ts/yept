@@ -27,6 +27,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_BODY_BYTES = 50 * 1024 * 1024; // processing limit
 const SCRIPT_TIMEOUT_MS = 5_000; // per script stage
 const KEEP_BODIES = 10;
+// ...and by size: a few very large responses don't stay in memory together. The newest is always kept.
+const KEEP_BODY_BYTES = 128 * 1024 * 1024;
 // Unmasked requests kept for "Copy as cURL" with secrets: memory only, this session only.
 const KEEP_SENT = 50;
 
@@ -155,7 +157,7 @@ export class RunService {
       });
       if (options.data) out.updates.runtime = withoutData(out.updates.runtime, options.data, before);
       options.onRedacted?.(redactResult(out.result, out.secrets));
-      this.env.apply(ctx.collectionDir, e.environment, out.updates);
+      this.env.apply(ctx.collectionDir, e.environment, out.updates, before);
       if (scratch) {
         scratch.runtime = out.updates.runtime;
         for (const [name, v] of Object.entries(out.updates.session)) {
@@ -164,7 +166,13 @@ export class RunService {
         }
       }
       this.bodies.set(runId, out.bodyBytes);
-      while (this.bodies.size > KEEP_BODIES) this.bodies.delete(this.bodies.keys().next().value!);
+      let kept = 0;
+      for (const b of this.bodies.values()) kept += b.length;
+      while (this.bodies.size > 1 && (this.bodies.size > KEEP_BODIES || kept > KEEP_BODY_BYTES)) {
+        const oldest = this.bodies.keys().next().value!;
+        kept -= this.bodies.get(oldest)!.length;
+        this.bodies.delete(oldest);
+      }
       if (out.sent) this.sent.set(runId, out.sent);
       if (out.cookieValues !== undefined) this.cookieValues.keep(runId, out.cookieValues);
       // Requests sent by scripts: the same in-memory copies, under their own run ids. No history entries of their own.
